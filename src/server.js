@@ -1,4 +1,5 @@
 const http = require('http');
+const { connectDB } = require('./database/client');
 const bot = require('./bot');
 const config = require('./config');
 
@@ -12,6 +13,7 @@ const PORT = config.port || 3000;
 
 async function startServer() {
   try {
+    await connectDB();
     if (config.botWebhookUrl) {
       // WEBHOOK MODE (Production)
       const secretPath = `/telegraf/${bot.secretPathComponent()}`;

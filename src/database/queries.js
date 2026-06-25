@@ -1,37 +1,33 @@
-const supabase = require('./client');
+const { getDB } = require('./client');
 
 /**
  * Session Operations
  */
 async function getSession(telegramId) {
-  const { data, error } = await supabase
-    .from('sessions')
-    .select('session_data')
-    .eq('telegram_id', telegramId)
-    .single();
-
-  if (error) {
-    if (error.code === 'PGRST116') { // Record not found
-      return {};
-    }
+  try {
+    const db = getDB();
+    const session = await db.collection('sessions').findOne({ telegram_id: telegramId });
+    return session ? session.session_data : {};
+  } catch (error) {
     console.error(`Error getting session for ${telegramId}:`, error);
     return {};
   }
-  return data.session_data || {};
 }
 
 async function saveSession(telegramId, sessionData) {
-  const { error } = await supabase
-    .from('sessions')
-    .upsert({
-      telegram_id: telegramId,
-      session_data: sessionData,
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'telegram_id' });
-
-  if (error) {
-    console.error(`Error saving session for ${telegramId}:`, error);
-    throw error;
+  const db = getDB();
+  const result = await db.collection('sessions').updateOne(
+    { telegram_id: telegramId },
+    {
+      $set: {
+        session_data: sessionData,
+        updated_at: new Date()
+      }
+    },
+    { upsert: true }
+  );
+  if (!result.acknowledged) {
+    throw new Error(`Failed to save session for telegram_id: ${telegramId}`);
   }
 }
 
@@ -39,53 +35,25 @@ async function saveSession(telegramId, sessionData) {
  * Member Operations
  */
 async function getMember(telegramId) {
-  const { data, error } = await supabase
-    .from('members')
-    .select('*')
-    .eq('telegram_id', telegramId)
-    .single();
-
-  if (error) {
-    if (error.code === 'PGRST116') return null;
-    console.error(`Error getting member ${telegramId}:`, error);
-    return null;
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('members').findOne({ telegram_id: telegramId });
 }
 
 async function getMemberById(memberId) {
-  const { data, error } = await supabase
-    .from('members')
-    .select('*')
-    .eq('member_id', memberId)
-    .single();
-
-  if (error) {
-    if (error.code === 'PGRST116') return null;
-    console.error(`Error getting member by id ${memberId}:`, error);
-    return null;
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('members').findOne({ member_id: memberId });
 }
 
 async function generateUniqueMemberId() {
   let isUnique = false;
   let memberId = '';
+  const db = getDB();
   
   while (!isUnique) {
     const randomNum = Math.floor(10000 + Math.random() * 90000); // 5 digit number
     memberId = `R-${randomNum}`;
     
-    const { count, error } = await supabase
-      .from('members')
-      .select('member_id', { count: 'exact', head: true })
-      .eq('member_id', memberId);
-
-    if (error) {
-      console.error('Error checking member ID uniqueness:', error);
-      throw error;
-    }
-    
+    const count = await db.collection('members').countDocuments({ member_id: memberId });
     if (count === 0) {
       isUnique = true;
     }
@@ -95,142 +63,104 @@ async function generateUniqueMemberId() {
 }
 
 async function registerMember(telegramId, memberData) {
+  const db = getDB();
   const memberId = await generateUniqueMemberId();
   
   // First member is automatically super_admin for bootstrap purposes
-  const { count } = await supabase
-    .from('members')
-    .select('telegram_id', { count: 'exact', head: true });
-    
+  const count = await db.collection('members').countDocuments();
   const role = (count === 0) ? 'super_admin' : 'member';
   const status = (count === 0) ? 'approved' : 'pending';
 
-  const { data, error } = await supabase
-    .from('members')
-    .insert({
-      telegram_id: telegramId,
-      member_id: memberId,
-      full_name: memberData.fullName,
-      club_name: memberData.clubName,
-      mobile_number: memberData.mobileNumber,
-      email: memberData.email,
-      company_name: memberData.companyName,
-      business_category: memberData.businessCategory,
-      products: memberData.products,
-      services: memberData.services,
-      city: memberData.city,
-      profile_photo: memberData.profilePhoto || null,
-      role: role,
-      status: status,
-      trust_score: 5.00
-    })
-    .select()
-    .single();
+  const newMember = {
+    telegram_id: telegramId,
+    member_id: memberId,
+    full_name: memberData.fullName,
+    club_name: memberData.clubName,
+    mobile_number: memberData.mobileNumber,
+    email: memberData.email,
+    company_name: memberData.companyName,
+    business_category: memberData.businessCategory,
+    products: memberData.products,
+    services: memberData.services,
+    city: memberData.city,
+    profile_photo: memberData.profilePhoto || null,
+    company_logo: null,
+    brochure_pdf: null,
+    role: role,
+    status: status,
+    trust_score: 5.00,
+    created_at: new Date()
+  };
 
-  if (error) {
-    console.error('Error registering member:', error);
-    throw error;
+  const result = await db.collection('members').insertOne(newMember);
+  if (!result.acknowledged) {
+    throw new Error('Failed to register member');
   }
-  return data;
+  return newMember;
 }
 
 async function updateMember(telegramId, updateData) {
-  const { data, error } = await supabase
-    .from('members')
-    .update(updateData)
-    .eq('telegram_id', telegramId)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(`Error updating member ${telegramId}:`, error);
-    throw error;
-  }
-  return data;
+  const db = getDB();
+  await db.collection('members').updateOne(
+    { telegram_id: telegramId },
+    { $set: updateData }
+  );
+  return await getMember(telegramId);
 }
 
 async function updateMemberStatus(telegramId, status) {
-  const { data, error } = await supabase
-    .from('members')
-    .update({ status })
-    .eq('telegram_id', telegramId)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(`Error updating member status ${telegramId}:`, error);
-    throw error;
-  }
-  return data;
+  const db = getDB();
+  await db.collection('members').updateOne(
+    { telegram_id: telegramId },
+    { $set: { status } }
+  );
+  return await getMember(telegramId);
 }
 
 async function getPendingMembers() {
-  const { data, error } = await supabase
-    .from('members')
-    .select('*')
-    .eq('status', 'pending')
-    .order('created_at', { ascending: true });
-
-  if (error) {
-    console.error('Error getting pending members:', error);
-    return [];
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('members')
+    .find({ status: 'pending' })
+    .sort({ created_at: 1 })
+    .toArray();
 }
 
 async function getAllMembers() {
-  const { data, error } = await supabase
-    .from('members')
-    .select('*')
-    .order('full_name', { ascending: true });
-
-  if (error) {
-    console.error('Error getting all members:', error);
-    return [];
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('members')
+    .find({})
+    .sort({ full_name: 1 })
+    .toArray();
 }
 
 async function getMembersByCategory(category) {
-  const { data, error } = await supabase
-    .from('members')
-    .select('*')
-    .eq('business_category', category)
-    .eq('status', 'approved')
-    .order('full_name', { ascending: true });
-
-  if (error) {
-    console.error(`Error getting members in category ${category}:`, error);
-    return [];
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('members')
+    .find({ business_category: category, status: 'approved' })
+    .sort({ full_name: 1 })
+    .toArray();
 }
 
 async function searchMembers({ category, companyName, product, service, city }) {
-  let query = supabase
-    .from('members')
-    .select('*')
-    .eq('status', 'approved');
+  const db = getDB();
+  const query = { status: 'approved' };
 
   if (category) {
-    query = query.eq('business_category', category);
+    query.business_category = category;
   }
   if (city) {
-    query = query.ilike('city', `%${city}%`);
+    query.city = { $regex: city, $options: 'i' };
   }
   if (companyName) {
-    query = query.ilike('company_name', `%${companyName}%`);
+    query.company_name = { $regex: companyName, $options: 'i' };
   }
   
-  const { data, error } = await query.order('trust_score', { ascending: false });
+  let results = await db.collection('members')
+    .find(query)
+    .sort({ trust_score: -1 })
+    .toArray();
   
-  if (error) {
-    console.error('Error searching members:', error);
-    return [];
-  }
-
-  // Client side keyword filtering for products and services for maximum flexibility
-  let results = data;
+  // Client side keyword filtering for products and services
   if (product) {
     results = results.filter(m => 
       m.products.toLowerCase().includes(product.toLowerCase()) ||
@@ -250,386 +180,392 @@ async function searchMembers({ category, companyName, product, service, city }) 
  * Category Operations
  */
 async function getCategories() {
-  const { data, error } = await supabase
-    .from('categories')
-    .select('name')
-    .order('name', { ascending: true });
-
-  if (error) {
-    console.error('Error fetching categories:', error);
-    return [];
-  }
-  return data.map(c => c.name);
+  const db = getDB();
+  const list = await db.collection('categories')
+    .find({})
+    .sort({ name: 1 })
+    .toArray();
+  return list.map(c => c.name);
 }
 
 /**
  * Requirements Operations
  */
 async function createRequirement(telegramId, reqData) {
-  const { data, error } = await supabase
-    .from('requirements')
-    .insert({
-      member_id: telegramId,
-      title: reqData.title,
-      description: reqData.description,
-      budget: reqData.budget || 'N/A',
-      category: reqData.category,
-      required_date: reqData.requiredDate,
-      status: 'open'
-    })
-    .select()
-    .single();
+  const db = getDB();
+  const reqObj = {
+    id: new require('mongodb').ObjectId().toString(),
+    member_id: telegramId,
+    title: reqData.title,
+    description: reqData.description,
+    budget: reqData.budget || 'N/A',
+    category: reqData.category,
+    required_date: new Date(reqData.requiredDate),
+    status: 'open',
+    created_at: new Date()
+  };
 
-  if (error) {
-    console.error('Error creating requirement:', error);
-    throw error;
+  const result = await db.collection('requirements').insertOne(reqObj);
+  if (!result.acknowledged) {
+    throw new Error('Failed to create requirement');
   }
-  return data;
+  return reqObj;
 }
 
 async function getRequirement(id) {
-  const { data, error } = await supabase
-    .from('requirements')
-    .select('*, members(full_name, company_name, telegram_id, mobile_number)')
-    .eq('id', id)
-    .single();
+  const db = getDB();
+  const req = await db.collection('requirements').findOne({ id });
+  if (!req) return null;
 
-  if (error) {
-    console.error(`Error getting requirement ${id}:`, error);
-    return null;
-  }
-  return data;
+  const member = await db.collection('members').findOne({ telegram_id: req.member_id });
+  req.members = member || { full_name: 'Deleted Member', company_name: 'N/A', telegram_id: req.member_id, mobile_number: '' };
+  return req;
 }
 
 async function getMyRequirements(telegramId) {
-  const { data, error } = await supabase
-    .from('requirements')
-    .select('*')
-    .eq('member_id', telegramId)
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    console.error(`Error getting my requirements for ${telegramId}:`, error);
-    return [];
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('requirements')
+    .find({ member_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 }
 
 async function updateRequirementStatus(id, status) {
-  const { data, error } = await supabase
-    .from('requirements')
-    .update({ status })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(`Error updating requirement ${id}:`, error);
-    throw error;
-  }
-  return data;
+  const db = getDB();
+  await db.collection('requirements').updateOne(
+    { id },
+    { $set: { status } }
+  );
+  return await getRequirement(id);
 }
 
 async function getActiveRequirements() {
-  const { data, error } = await supabase
-    .from('requirements')
-    .select('*, members(full_name, company_name)')
-    .eq('status', 'open')
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const list = await db.collection('requirements')
+    .find({ status: 'open' })
+    .sort({ created_at: -1 })
+    .toArray();
 
-  if (error) {
-    console.error('Error getting active requirements:', error);
-    return [];
+  for (const req of list) {
+    const member = await db.collection('members').findOne({ telegram_id: req.member_id });
+    req.members = member || { full_name: 'Deleted Member', company_name: 'N/A' };
   }
-  return data;
+  return list;
 }
 
 /**
  * Quote Operations
  */
 async function createQuote(bidderId, quoteData) {
-  const { data, error } = await supabase
-    .from('quotes')
-    .upsert({
-      requirement_id: quoteData.requirementId,
-      bidder_id: bidderId,
+  const db = getDB();
+  const query = { requirement_id: quoteData.requirementId, bidder_id: bidderId };
+  
+  const updateObj = {
+    $set: {
       price: parseFloat(quoteData.price),
       delivery_time: quoteData.deliveryTime,
       terms: quoteData.terms,
-      status: 'pending'
-    }, { onConflict: 'requirement_id, bidder_id' })
-    .select()
-    .single();
+      status: 'pending',
+      updated_at: new Date()
+    },
+    $setOnInsert: {
+      id: new require('mongodb').ObjectId().toString(),
+      created_at: new Date()
+    }
+  };
 
-  if (error) {
-    console.error('Error creating/updating quote:', error);
-    throw error;
+  const result = await db.collection('quotes').updateOne(query, updateObj, { upsert: true });
+  if (!result.acknowledged) {
+    throw new Error('Failed to create/update quote');
   }
-  return data;
+  return await db.collection('quotes').findOne(query);
 }
 
 async function getQuotesForRequirement(requirementId) {
-  const { data, error } = await supabase
-    .from('quotes')
-    .select('*, members(full_name, company_name, trust_score, mobile_number)')
-    .eq('requirement_id', requirementId)
-    .order('price', { ascending: true });
+  const db = getDB();
+  const list = await db.collection('quotes')
+    .find({ requirement_id: requirementId })
+    .sort({ price: 1 })
+    .toArray();
 
-  if (error) {
-    console.error(`Error getting quotes for requirement ${requirementId}:`, error);
-    return [];
+  for (const q of list) {
+    const member = await db.collection('members').findOne({ telegram_id: q.bidder_id });
+    q.members = member || { full_name: 'Deleted Member', company_name: 'N/A', trust_score: 5.0, mobile_number: '' };
   }
-  return data;
+  return list;
 }
 
 async function getMyQuotes(telegramId) {
-  const { data, error } = await supabase
-    .from('quotes')
-    .select('*, requirements(title, status)')
-    .eq('bidder_id', telegramId)
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const list = await db.collection('quotes')
+    .find({ bidder_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 
-  if (error) {
-    console.error(`Error getting quotes for ${telegramId}:`, error);
-    return [];
+  for (const q of list) {
+    const req = await db.collection('requirements').findOne({ id: q.requirement_id });
+    q.requirements = req || { title: 'Deleted Requirement', status: 'closed' };
   }
-  return data;
+  return list;
 }
 
 async function updateQuoteStatus(id, status) {
-  const { data, error } = await supabase
-    .from('quotes')
-    .update({ status })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(`Error updating quote ${id}:`, error);
-    throw error;
-  }
-  return data;
+  const db = getDB();
+  await db.collection('quotes').updateOne(
+    { id },
+    { $set: { status } }
+  );
+  return await db.collection('quotes').findOne({ id });
 }
 
 /**
  * Referral Operations
  */
 async function createReferral(referrerId, referralData) {
-  const { data, error } = await supabase
-    .from('referrals')
-    .insert({
-      referrer_id: referrerId,
-      referee_id: referralData.refereeId,
-      customer_name: referralData.customerName,
-      customer_mobile: referralData.customerMobile,
-      requirement_details: referralData.requirementDetails,
-      status: 'new',
-      business_generated: 0.00
-    })
-    .select()
-    .single();
+  const db = getDB();
+  const refObj = {
+    id: new require('mongodb').ObjectId().toString(),
+    referrer_id: referrerId,
+    referee_id: referralData.refereeId,
+    customer_name: referralData.customerName,
+    customer_mobile: referralData.customerMobile,
+    requirement_details: referralData.requirementDetails,
+    status: 'new',
+    business_generated: 0.00,
+    created_at: new Date()
+  };
 
-  if (error) {
-    console.error('Error creating referral:', error);
-    throw error;
+  const result = await db.collection('referrals').insertOne(refObj);
+  if (!result.acknowledged) {
+    throw new Error('Failed to create referral');
   }
-  return data;
+  return refObj;
 }
 
 async function getMySentReferrals(telegramId) {
-  const { data, error } = await supabase
-    .from('referrals')
-    .select('*, referee:members!referee_id(full_name, company_name)')
-    .eq('referrer_id', telegramId)
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const list = await db.collection('referrals')
+    .find({ referrer_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 
-  if (error) {
-    console.error(`Error getting sent referrals for ${telegramId}:`, error);
-    return [];
+  for (const ref of list) {
+    const member = await db.collection('members').findOne({ telegram_id: ref.referee_id });
+    ref.referee = member || { full_name: 'Deleted Member', company_name: 'N/A' };
   }
-  return data;
+  return list;
 }
 
 async function getMyReceivedReferrals(telegramId) {
-  const { data, error } = await supabase
-    .from('referrals')
-    .select('*, referrer:members!referrer_id(full_name, company_name)')
-    .eq('referee_id', telegramId)
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const list = await db.collection('referrals')
+    .find({ referee_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 
-  if (error) {
-    console.error(`Error getting received referrals for ${telegramId}:`, error);
-    return [];
+  for (const ref of list) {
+    const member = await db.collection('members').findOne({ telegram_id: ref.referrer_id });
+    ref.referrer = member || { full_name: 'Deleted Member', company_name: 'N/A' };
   }
-  return data;
+  return list;
 }
 
 async function getReferral(id) {
-  const { data, error } = await supabase
-    .from('referrals')
-    .select('*, referrer:members!referrer_id(full_name, company_name, telegram_id), referee:members!referee_id(full_name, company_name, telegram_id)')
-    .eq('id', id)
-    .single();
+  const db = getDB();
+  const ref = await db.collection('referrals').findOne({ id });
+  if (!ref) return null;
 
-  if (error) {
-    console.error(`Error getting referral ${id}:`, error);
-    return null;
-  }
-  return data;
+  ref.referrer = (await db.collection('members').findOne({ telegram_id: ref.referrer_id })) || { full_name: 'Deleted Member', company_name: 'N/A', telegram_id: ref.referrer_id };
+  ref.referee = (await db.collection('members').findOne({ telegram_id: ref.referee_id })) || { full_name: 'Deleted Member', company_name: 'N/A', telegram_id: ref.referee_id };
+  return ref;
 }
 
 async function updateReferralStatus(id, status, businessGenerated = 0.00) {
-  const { data, error } = await supabase
-    .from('referrals')
-    .update({
-      status,
-      business_generated: parseFloat(businessGenerated || 0)
-    })
-    .eq('id', id)
-    .select()
-    .single();
-
-  if (error) {
-    console.error(`Error updating referral ${id}:`, error);
-    throw error;
-  }
-  return data;
+  const db = getDB();
+  await db.collection('referrals').updateOne(
+    { id },
+    {
+      $set: {
+        status,
+        business_generated: parseFloat(businessGenerated || 0)
+      }
+    }
+  );
+  return await getReferral(id);
 }
 
 /**
  * Offer Operations
  */
 async function createOffer(telegramId, offerData) {
-  const { data, error } = await supabase
-    .from('offers')
-    .insert({
-      member_id: telegramId,
-      title: offerData.title,
-      description: offerData.description,
-      discount: offerData.discount || 'N/A',
-      promo_code: offerData.promoCode || 'N/A',
-      expires_at: offerData.expiresAt || null
-    })
-    .select()
-    .single();
+  const db = getDB();
+  const offerObj = {
+    id: new require('mongodb').ObjectId().toString(),
+    member_id: telegramId,
+    title: offerData.title,
+    description: offerData.description,
+    discount: offerData.discount || 'N/A',
+    promo_code: offerData.promoCode || 'N/A',
+    expires_at: offerData.expiresAt ? new Date(offerData.expiresAt) : null,
+    created_at: new Date()
+  };
 
-  if (error) {
-    console.error('Error creating offer:', error);
-    throw error;
+  const result = await db.collection('offers').insertOne(offerObj);
+  if (!result.acknowledged) {
+    throw new Error('Failed to create offer');
   }
-  return data;
+  return offerObj;
 }
 
 async function getActiveOffers() {
-  // Select offers that have not expired yet
-  const today = new Date().toISOString().split('T')[0];
-  const { data, error } = await supabase
-    .from('offers')
-    .select('*, members(full_name, company_name)')
-    .or(`expires_at.gte.${today},expires_at.is.null`)
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const today = new Date();
+  
+  // Find offers that haven't expired or don't have an expiry date
+  const query = {
+    $or: [
+      { expires_at: { $gte: today } },
+      { expires_at: null }
+    ]
+  };
 
-  if (error) {
-    console.error('Error getting active offers:', error);
-    return [];
+  const list = await db.collection('offers')
+    .find(query)
+    .sort({ created_at: -1 })
+    .toArray();
+
+  for (const o of list) {
+    const member = await db.collection('members').findOne({ telegram_id: o.member_id });
+    o.members = member || { full_name: 'Deleted Member', company_name: 'N/A', mobile_number: '' };
   }
-  return data;
+  return list;
 }
 
 async function getMyOffers(telegramId) {
-  const { data, error } = await supabase
-    .from('offers')
-    .select('*')
-    .eq('member_id', telegramId)
-    .order('created_at', { ascending: false });
-
-  if (error) {
-    console.error(`Error getting my offers for ${telegramId}:`, error);
-    return [];
-  }
-  return data;
+  const db = getDB();
+  return await db.collection('offers')
+    .find({ member_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 }
 
 /**
  * Review & Ratings Operations
  */
 async function addReview(reviewerId, reviewData) {
-  const { data, error } = await supabase
-    .from('reviews')
-    .insert({
-      reviewer_id: reviewerId,
-      reviewee_id: reviewData.revieweeId,
-      rating: parseInt(reviewData.rating, 10),
-      review_text: reviewData.reviewText
-    })
-    .select()
-    .single();
+  const db = getDB();
+  const reviewObj = {
+    id: new require('mongodb').ObjectId().toString(),
+    reviewer_id: reviewerId,
+    reviewee_id: reviewData.revieweeId,
+    rating: parseInt(reviewData.rating, 10),
+    review_text: reviewData.reviewText,
+    created_at: new Date()
+  };
 
-  if (error) {
-    console.error('Error adding review:', error);
-    throw error;
+  const result = await db.collection('reviews').insertOne(reviewObj);
+  if (!result.acknowledged) {
+    throw new Error('Failed to add review');
   }
-  return data;
+
+  // Recalculate trust score for reviewee (corresponds to trigger recalculate_trust_score in SQL)
+  try {
+    const pipeline = [
+      { $match: { reviewee_id: reviewData.revieweeId } },
+      { $group: { _id: null, avgRating: { $avg: '$rating' } } }
+    ];
+    const aggResult = await db.collection('reviews').aggregate(pipeline).toArray();
+    const avgRating = aggResult.length > 0 ? parseFloat(aggResult[0].avgRating.toFixed(2)) : 5.00;
+
+    await db.collection('members').updateOne(
+      { telegram_id: reviewData.revieweeId },
+      { $set: { trust_score: avgRating } }
+    );
+  } catch (err) {
+    console.error(`Error recalculating trust score for reviewee ${reviewData.revieweeId}:`, err);
+  }
+
+  return reviewObj;
 }
 
 async function getMemberReviews(telegramId) {
-  const { data, error } = await supabase
-    .from('reviews')
-    .select('*, reviewer:members!reviewer_id(full_name, company_name)')
-    .eq('reviewee_id', telegramId)
-    .order('created_at', { ascending: false });
+  const db = getDB();
+  const list = await db.collection('reviews')
+    .find({ reviewee_id: telegramId })
+    .sort({ created_at: -1 })
+    .toArray();
 
-  if (error) {
-    console.error(`Error getting reviews for ${telegramId}:`, error);
-    return [];
+  for (const r of list) {
+    const member = await db.collection('members').findOne({ telegram_id: r.reviewer_id });
+    r.reviewer = member || { full_name: 'Deleted Member', company_name: 'N/A' };
   }
-  return data;
+  return list;
 }
 
 /**
  * Statistics operations
  */
 async function getMemberStats(telegramId) {
+  const db = getDB();
+  
   // Total referrals given
-  const { count: referralsGiven } = await supabase
-    .from('referrals')
-    .select('id', { count: 'exact', head: true })
-    .eq('referrer_id', telegramId);
+  const referralsGiven = await db.collection('referrals').countDocuments({ referrer_id: telegramId });
 
   // Total referrals received
-  const { count: referralsReceived } = await supabase
-    .from('referrals')
-    .select('id', { count: 'exact', head: true })
-    .eq('referee_id', telegramId);
+  const referralsReceived = await db.collection('referrals').countDocuments({ referee_id: telegramId });
 
   // Referrals won (business generated)
-  const { data: wonReferrals } = await supabase
-    .from('referrals')
-    .select('business_generated')
-    .eq('referee_id', telegramId)
-    .eq('status', 'won');
+  const wonReferrals = await db.collection('referrals')
+    .find({ referee_id: telegramId, status: 'won' })
+    .toArray();
 
-  const businessGenerated = (wonReferrals || []).reduce((sum, r) => sum + Number(r.business_generated || 0), 0);
+  const businessGenerated = wonReferrals.reduce((sum, r) => sum + Number(r.business_generated || 0), 0);
 
   // Total requirements posted
-  const { count: requirementsPosted } = await supabase
-    .from('requirements')
-    .select('id', { count: 'exact', head: true })
-    .eq('member_id', telegramId);
+  const requirementsPosted = await db.collection('requirements').countDocuments({ member_id: telegramId });
 
   // Total quotes submitted
-  const { count: quotesSubmitted } = await supabase
-    .from('quotes')
-    .select('id', { count: 'exact', head: true })
-    .eq('bidder_id', telegramId);
+  const quotesSubmitted = await db.collection('quotes').countDocuments({ bidder_id: telegramId });
 
   return {
-    referralsGiven: referralsGiven || 0,
-    referralsReceived: referralsReceived || 0,
-    businessGenerated: businessGenerated || 0,
-    requirementsPosted: requirementsPosted || 0,
-    quotesSubmitted: quotesSubmitted || 0
+    referralsGiven,
+    referralsReceived,
+    businessGenerated,
+    requirementsPosted,
+    quotesSubmitted
   };
+}
+
+/**
+ * Admin Reports Operations (Clean abstractions replacement for raw SQL queries)
+ */
+async function getAllReferrals() {
+  const db = getDB();
+  const list = await db.collection('referrals').find({}).toArray();
+  for (const ref of list) {
+    ref.referrer = (await db.collection('members').findOne({ telegram_id: ref.referrer_id })) || { full_name: 'Deleted Member', company_name: 'N/A' };
+    ref.referee = (await db.collection('members').findOne({ telegram_id: ref.referee_id })) || { full_name: 'Deleted Member', company_name: 'N/A' };
+  }
+  return list;
+}
+
+async function getAllRequirements() {
+  const db = getDB();
+  const list = await db.collection('requirements').find({}).toArray();
+  for (const req of list) {
+    req.members = (await db.collection('members').findOne({ telegram_id: req.member_id })) || { full_name: 'Deleted Member', company_name: 'N/A' };
+  }
+  return list;
+}
+
+async function getWonReferrals() {
+  const db = getDB();
+  const list = await db.collection('referrals').find({ status: 'won' }).toArray();
+  for (const ref of list) {
+    ref.referrer = (await db.collection('members').findOne({ telegram_id: ref.referrer_id })) || { full_name: 'Deleted Member', company_name: 'N/A' };
+    ref.referee = (await db.collection('members').findOne({ telegram_id: ref.referee_id })) || { full_name: 'Deleted Member', company_name: 'N/A' };
+  }
+  return list;
 }
 
 module.exports = {
@@ -673,5 +609,9 @@ module.exports = {
   addReview,
   getMemberReviews,
   // Stats
-  getMemberStats
+  getMemberStats,
+  // Admin Reports
+  getAllReferrals,
+  getAllRequirements,
+  getWonReferrals
 };

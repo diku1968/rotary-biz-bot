@@ -629,13 +629,7 @@ function registerHandlers(bot) {
   bot.action('report_xlsx_referrals', async (ctx) => {
     await ctx.answerCbQuery('Generating Excel...');
     try {
-      // Fetch all referrals
-      const { data: list, error } = await require('../database/client')
-        .from('referrals')
-        .select('*, referrer:members!referrer_id(full_name, company_name), referee:members!referee_id(full_name, company_name)');
-      
-      if (error) throw error;
-
+      const list = await queries.getAllReferrals();
       const excelBuffer = await reports.generateReferralsExcel(list || []);
       await ctx.replyWithDocument(
         { source: excelBuffer, filename: 'Rotary_Referrals_Report.xlsx' },
@@ -650,13 +644,7 @@ function registerHandlers(bot) {
   bot.action('report_xlsx_requirements', async (ctx) => {
     await ctx.answerCbQuery('Generating Excel...');
     try {
-      // Fetch all requirements
-      const { data: list, error } = await require('../database/client')
-        .from('requirements')
-        .select('*, members(full_name, company_name)');
-      
-      if (error) throw error;
-
+      const list = await queries.getAllRequirements();
       const excelBuffer = await reports.generateRequirementsExcel(list || []);
       await ctx.replyWithDocument(
         { source: excelBuffer, filename: 'Rotary_Requirements_Report.xlsx' },
@@ -671,14 +659,7 @@ function registerHandlers(bot) {
   bot.action('report_xlsx_biz', async (ctx) => {
     await ctx.answerCbQuery('Generating Excel...');
     try {
-      // Fetch all won referrals
-      const { data: list, error } = await require('../database/client')
-        .from('referrals')
-        .select('*, referrer:members!referrer_id(full_name, company_name), referee:members!referee_id(full_name, company_name)')
-        .eq('status', 'won');
-      
-      if (error) throw error;
-
+      const list = await queries.getWonReferrals();
       const excelBuffer = await reports.generateBusinessGeneratedExcel(list || []);
       await ctx.replyWithDocument(
         { source: excelBuffer, filename: 'Rotary_Business_Generated_Report.xlsx' },
