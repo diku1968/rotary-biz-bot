@@ -66,12 +66,26 @@ bot.command('cancel', async (ctx) => {
 // 4. Help command (/help)
 bot.help(async (ctx) => {
   await ctx.reply(
-    `ℹ️ *Rotary Biz Hub Help*\n\n` +
-    `This bot serves as a business networking platform for Rotary members.\n\n` +
-    `• Navigate the system entirely using the inline buttons.\n` +
-    `• Type /start at any time to open the main dashboard.\n` +
-    `• Type /cancel to exit any active wizard or form.\n` +
-    `• To look up a member, type their Member ID (e.g., R-12345) and send it.`,
+    `ℹ️ *Rotary Biz Hub - User Guide & Benefits*\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `Motto: _Know Each Other • Refer Each Other • Grow Together_\n` +
+    `મોટો: _એકબીજાને ઓળખો • એકબીજાને રેફર કરો • સાથે મળીને આગળ વધો_\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `*🇬🇧 ENGLISH GUIDE:*\n` +
+    `• *Search Directory:* Click *Search Members* to find trusted owners by category, city, or product.\n` +
+    `• *Post Requirements:* Click *Post Requirement* to share your business leads. Matching members get notified.\n` +
+    `• *Submit Quotes:* Click *Submit Quote* to bid on active leads.\n` +
+    `• *Give Referrals:* Open any profile card and click *Give Referral* to share client leads.\n` +
+    `• *Special Offers:* Click *Business Offers* to check out or publish discount promo codes.\n\n` +
+    `*🇮🇳 ગુજરાતી માર્ગદર્શિકા:*\n` +
+    `• *ડિરેક્ટરી સર્ચ:* કેટેગરી કે શહેર દ્વારા સભ્યો શોધવા માટે *Search Members* ક્લિક કરો.\n` +
+    `• *જરૂરિયાત પોસ્ટ કરો:* વ્યાપારિક લીડ શેર કરવા માટે *Post Requirement* પર જાઓ.\n` +
+    `• *ભાવપત્રક મોકલો:* સક્રિય લીડ પર બિડ કરવા માટે *Submit Quote* કરો.\n` +
+    `• *રેફરલ આપો:* સભ્યના પ્રોફાઇલ કાર્ડમાં જઈને *Give Referral* ક્લિક કરો.\n` +
+    `• *બિઝનેસ ઓફર્સ:* ડિસ્કાઉન્ટ પ્રોમો કોડ જોવા અથવા પબ્લિશ કરવા *Business Offers* ક્લિક કરો.\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `👉 Type /start at any time to return to the home menu.\n` +
+    `👉 મુખ્ય મેનુ પર જવા માટે ગમે ત્યારે /start ટાઈપ કરો.`,
     { parse_mode: 'Markdown' }
   );
 });
